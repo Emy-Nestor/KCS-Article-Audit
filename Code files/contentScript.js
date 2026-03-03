@@ -1,0 +1,592 @@
+
+(() => {
+  const URL_PREFIX = "https://autodesk.lightning.force.com/lightning/r/Knowledge__kav/";
+  const PRODUCT_TXT = "product_names.txt";
+  const DEFAULT_PRODUCTS = ["Revit","Advance Steel","Robot Structural Analysis","ACC","BIM 360"];
+
+  const AUDIT_ATTR = "data-kcs-audit-id";
+  const HIGHLIGHT_CLASS = "kcs-audit-highlight";
+  const STYLE_ID = "kcs-audit-style";
+  const PANEL_ID = "kcs-audit-panel-root";
+
+  let PRODUCT_NAMES = null;
+  let PRODUCT_LOAD_NOTE = "";
+
+  function ensureStyle() {
+    if (document.getElementById(STYLE_ID)) return;
+    const style = document.createElement("style");
+    style.id = STYLE_ID;
+    style.textContent = `
+      .${HIGHLIGHT_CLASS} {
+        outline: 3px solid #ffb020 !important;
+        outline-offset: 2px !important;
+        background: rgba(255, 176, 32, 0.12) !important;
+        border-radius: 6px !important;
+      }
+      #${PANEL_ID} {
+        position: fixed;
+        top: 16px;
+        right: 16px;
+        width: 468px;
+        max-height: calc(100vh - 32px);
+        z-index: 2147483647;
+        font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+      }
+      #${PANEL_ID} .kcs-card {
+        background: white;
+        border: 1px solid rgba(0,0,0,0.15);
+        border-radius: 14px;
+        box-shadow: 0 10px 28px rgba(0,0,0,0.18);
+        overflow: hidden;
+      }
+      #${PANEL_ID} .kcs-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 12px 14px;
+        background: #0b5cab;
+        color: white;
+      }
+      #${PANEL_ID} .kcs-title { font-weight: 700; font-size: 15px; }
+      #${PANEL_ID} .kcs-header-actions { display:flex; gap:10px; align-items:center; }
+      #${PANEL_ID} .kcs-iconbtn {
+        width: 34px;
+        height: 34px;
+        border: 0;
+        background: rgba(255,255,255,0.16);
+        color: white;
+        border-radius: 10px;
+        cursor: pointer;
+        font-size: 18px;
+        line-height: 34px;
+        text-align: center;
+      }
+      #${PANEL_ID} .kcs-iconbtn:hover { background: rgba(255,255,255,0.22); }
+      #${PANEL_ID} .kcs-closebtn {
+        border: 0;
+        background: rgba(255,255,255,0.16);
+        color: white;
+        border-radius: 10px;
+        padding: 8px 10px;
+        cursor: pointer;
+        font-size: 13px;
+        font-weight: 650;
+      }
+      #${PANEL_ID} .kcs-body {
+        padding: 12px 14px;
+        overflow: auto;
+        max-height: calc(100vh - 98px);
+      }
+      #${PANEL_ID} .kcs-msg {
+        font-size: 14px;
+        margin-bottom: 12px;
+        color: rgba(0,0,0,0.75);
+      }
+      #${PANEL_ID} .kcs-check {
+        border: 1px solid rgba(0,0,0,0.12);
+        border-radius: 12px;
+        padding: 12px;
+        margin-bottom: 12px;
+        cursor: pointer;
+      }
+      #${PANEL_ID} .kcs-row { display:flex; justify-content: space-between; gap: 10px; align-items: center; }
+      #${PANEL_ID} .kcs-name { font-size: 14px; font-weight: 750; }
+      #${PANEL_ID} .kcs-pill {
+        font-size: 12px; padding: 3px 10px; border-radius: 999px;
+        border: 1px solid rgba(0,0,0,0.18);
+        font-weight: 700;
+      }
+      #${PANEL_ID} .kcs-pill.ok { color: #0a7; background: #f4fffb; border-color: #b6e3d1; }
+      #${PANEL_ID} .kcs-pill.bad { color: #c00; background: #fff6f6; border-color: #f3b3b3; }
+      #${PANEL_ID} .kcs-desc { margin-top: 8px; font-size: 13px; color: rgba(0,0,0,0.7); }
+      #${PANEL_ID} .kcs-subline { margin-top: 10px; font-size: 13px; color: rgba(0,0,0,0.85); }
+      #${PANEL_ID} .kcs-valuebox {
+        display: inline-block;
+        background: #f3f4f6;
+        border-radius: 10px;
+        padding: 3px 8px;
+        font-weight: 750;
+        color: rgba(0,0,0,0.86);
+        margin-left: 6px;
+        white-space: normal;
+        word-break: break-word;
+      }
+      #${PANEL_ID} .kcs-detaillist { margin-top: 10px; display: grid; gap: 8px; }
+      #${PANEL_ID} .kcs-detailitem {
+        border: 1px solid rgba(0,0,0,0.10);
+        border-radius: 10px;
+        padding: 10px;
+        background: #fff;
+      }
+      #${PANEL_ID} .kcs-detailrow { display:flex; justify-content: space-between; gap: 10px; align-items: flex-start; }
+      #${PANEL_ID} .kcs-detailtext { font-size: 13px; color: rgba(0,0,0,0.8); word-break: break-word; }
+      #${PANEL_ID} .kcs-detailpill { font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid rgba(0,0,0,0.16); font-weight: 700; white-space: nowrap; }
+      #${PANEL_ID} .kcs-detailpill.ok { color:#0a7; background:#f4fffb; border-color:#b6e3d1; }
+      #${PANEL_ID} .kcs-detailpill.bad { color:#c00; background:#fff6f6; border-color:#f3b3b3; }
+      #${PANEL_ID}.kcs-hidden { display:none; }
+    `;
+    document.documentElement.appendChild(style);
+  }
+
+  function clearHighlights() {
+    document.querySelectorAll(`.${HIGHLIGHT_CLASS}`).forEach(el => el.classList.remove(HIGHLIGHT_CLASS));
+  }
+
+  function destroyPanel() {
+    clearHighlights();
+    const root = document.getElementById(PANEL_ID);
+    if (root) root.remove();
+  }
+
+  function newId(prefix) {
+    return `${prefix}-${Math.random().toString(16).slice(2)}-${Date.now()}`;
+  }
+
+  function tag(el, prefix) {
+    if (!el) return null;
+    let id = el.getAttribute(AUDIT_ATTR);
+    if (!id) {
+      id = newId(prefix);
+      el.setAttribute(AUDIT_ATTR, id);
+    }
+    return id;
+  }
+
+  function doHighlight(ids, anchorId) {
+    ensureStyle();
+    clearHighlights();
+
+    const elements = (Array.isArray(ids) ? ids : [])
+      .map(id => document.querySelector(`[${AUDIT_ATTR}="${CSS.escape(id)}"]`))
+      .filter(Boolean);
+
+    const targets = elements.length ? elements : (anchorId ? [document.querySelector(`[${AUDIT_ATTR}="${CSS.escape(anchorId)}"]`)].filter(Boolean) : []);
+
+    if (targets.length) {
+      targets.forEach(el => el.classList.add(HIGHLIGHT_CLASS));
+      try { targets[0].scrollIntoView({ behavior: "smooth", block: "center" }); }
+      catch { targets[0].scrollIntoView(); }
+    }
+  }
+
+  async function loadProductNames() {
+    if (PRODUCT_NAMES) return PRODUCT_NAMES;
+
+    try {
+      const url = chrome.runtime.getURL(PRODUCT_TXT);
+      const resp = await fetch(url);
+      if (!resp.ok) throw new Error(`fetch(${PRODUCT_TXT}) failed: ${resp.status}`);
+      const txt = await resp.text();
+
+      const names = txt.split(/\r?\n/)
+        .map(l => l.trim())
+        .filter(l => l.length > 0 && !l.startsWith("#"));
+
+      if (!names.length) {
+        PRODUCT_LOAD_NOTE = "Product list empty; using defaults.";
+        PRODUCT_NAMES = DEFAULT_PRODUCTS.slice();
+        return PRODUCT_NAMES;
+      }
+
+      PRODUCT_LOAD_NOTE = "";
+      PRODUCT_NAMES = names;
+      return PRODUCT_NAMES;
+    } catch (e) {
+      PRODUCT_LOAD_NOTE = "Could not read product_names.txt; using defaults.";
+      console.warn("Failed to load product_names.txt; using defaults.", e);
+      PRODUCT_NAMES = DEFAULT_PRODUCTS.slice();
+      return PRODUCT_NAMES;
+    }
+  }
+
+  function includesProductCaseSensitive(text, productNames) {
+    if (!text) return false;
+    return productNames.some(p => text.includes(p));
+  }
+
+  function matchedProductsCaseSensitive(text, productNames) {
+    if (!text) return [];
+    return productNames.filter(p => text.includes(p));
+  }
+
+  function altEndsWithImageExt(alt) {
+    if (!alt) return false;
+    return /\.(png|jpe?g|gif|svg|bmp|webp)(\?.*)?$/i.test(alt.trim());
+  }
+
+  function getInformationSectionContainer() {
+    const titles = Array.from(document.querySelectorAll("span.test-id__section-header-title"))
+      .filter(s => (s.textContent || "").trim() === "Information");
+
+    const candidates = [];
+    for (const infoTitle of titles) {
+      const btn = infoTitle.closest("button");
+      const contentId = btn?.getAttribute("aria-controls");
+      const container = contentId ? document.getElementById(contentId) : null;
+      candidates.push({ infoTitle, btn, container, scoreEl: container || btn || infoTitle });
+    }
+
+    if (!candidates.length) return { container: null, anchorEl: null };
+
+    const vpW = Math.max(document.documentElement.clientWidth, window.innerWidth || 0);
+    const vpH = Math.max(document.documentElement.clientHeight, window.innerHeight || 0);
+
+    function isRenderable(el) {
+      if (!el) return false;
+      const style = window.getComputedStyle(el);
+      if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") return false;
+      if (!el.getClientRects().length) return false;
+      return true;
+    }
+
+    function intersectionArea(rect) {
+      const left = Math.max(0, rect.left);
+      const top = Math.max(0, rect.top);
+      const right = Math.min(vpW, rect.right);
+      const bottom = Math.min(vpH, rect.bottom);
+      const w = Math.max(0, right - left);
+      const h = Math.max(0, bottom - top);
+      return w * h;
+    }
+
+    let best = null, bestScore = -1;
+    for (const c of candidates) {
+      const el = c.scoreEl;
+      if (!isRenderable(el)) continue;
+      const rect = el.getBoundingClientRect();
+      const area = intersectionArea(rect);
+      const proximityBonus = Math.max(0, (vpH - Math.abs(rect.top))) / vpH;
+      const score = area + proximityBonus;
+      if (score > bestScore) { bestScore = score; best = c; }
+    }
+    const chosen = best || candidates[0];
+    return { container: chosen.container, anchorEl: chosen.btn || chosen.infoTitle };
+  }
+
+  function getTitleValueEl(infoContainer) {
+    const item = infoContainer?.querySelector('records-record-layout-item[field-label="Title"]');
+    if (!item) return null;
+    const value = item.querySelector('lightning-formatted-text[data-output-element-id="output-field"]') ||
+                  item.querySelector('lightning-formatted-text') ||
+                  item.querySelector('.test-id__field-value');
+    return value || item;
+  }
+
+  function getTitleText(infoContainer) {
+    const el = getTitleValueEl(infoContainer);
+    const text = (el?.textContent || "").trim();
+    return { el, text };
+  }
+
+  function getArticleImages(infoContainer) {
+    if (!infoContainer) return [];
+    return Array.from(infoContainer.querySelectorAll("knowledgeui-output-rich-text img"));
+  }
+
+  function ensurePanelRoot() {
+    ensureStyle();
+    let root = document.getElementById(PANEL_ID);
+    if (root) return root;
+
+    root = document.createElement("div");
+    root.id = PANEL_ID;
+    root.className = "kcs-hidden";
+    root.innerHTML = `
+      <div class="kcs-card" role="dialog" aria-label="KCS Article Audit">
+        <div class="kcs-header">
+          <div class="kcs-title">KCS Article Audit <span style="font-weight:600; opacity:0.9; font-size:12px;">v0.4.4</span></div>
+          <div class="kcs-header-actions">
+            <button class="kcs-iconbtn" id="kcs-refresh" type="button" title="Refresh" aria-label="Refresh">↻</button>
+            <button class="kcs-closebtn" id="kcs-close" type="button" title="Close" aria-label="Close">Close</button>
+          </div>
+        </div>
+        <div class="kcs-body">
+          <div class="kcs-msg" id="kcs-msg">Ready.</div>
+          <div class="kcs-checks" id="kcs-checks"></div>
+        </div>
+      </div>
+    `;
+
+    root.querySelector("#kcs-close").addEventListener("click", () => destroyPanel());
+    root.querySelector("#kcs-refresh").addEventListener("click", async () => { await openAndScan(); });
+
+    document.documentElement.appendChild(root);
+    return root;
+  }
+
+  function setMsg(text) {
+    const root = document.getElementById(PANEL_ID);
+    const el = root?.querySelector("#kcs-msg");
+    if (el) el.textContent = text;
+  }
+
+  function renderSubline(sublineParts, fallbackText) {
+    const sub = document.createElement("div");
+    sub.className = "kcs-subline";
+
+    if (sublineParts && sublineParts.label != null && sublineParts.value != null) {
+      const label = document.createElement("span");
+      label.textContent = sublineParts.label;
+
+      const value = document.createElement("span");
+      value.className = "kcs-valuebox";
+      value.textContent = sublineParts.value;
+
+      sub.appendChild(label);
+      sub.appendChild(value);
+    } else if (fallbackText) {
+      sub.textContent = fallbackText;
+    }
+
+    return sub;
+  }
+
+  function renderDetailText(detail) {
+    // If parts exist, render label + valuebox + note (note outside box).
+    if (detail.parts && detail.parts.label != null && detail.parts.value != null) {
+      const wrap = document.createElement("div");
+      wrap.className = "kcs-detailtext";
+
+      const label = document.createElement("span");
+      label.textContent = detail.parts.label;
+
+      const value = document.createElement("span");
+      value.className = "kcs-valuebox";
+      value.textContent = detail.parts.value;
+
+      wrap.appendChild(label);
+      wrap.appendChild(value);
+
+      if (detail.parts.note) {
+        const note = document.createElement("span");
+        note.textContent = detail.parts.note;
+        wrap.appendChild(note);
+      }
+      return wrap;
+    }
+
+    const t = document.createElement("div");
+    t.className = "kcs-detailtext";
+    t.textContent = detail.text || "";
+    return t;
+  }
+
+  function renderChecks(findings) {
+    const root = ensurePanelRoot();
+    const wrap = root.querySelector("#kcs-checks");
+    wrap.innerHTML = "";
+
+    for (const f of findings) {
+      const card = document.createElement("div");
+      card.className = "kcs-check";
+
+      const row = document.createElement("div");
+      row.className = "kcs-row";
+
+      const name = document.createElement("div");
+      name.className = "kcs-name";
+      name.textContent = f.name;
+
+      const pill = document.createElement("span");
+      pill.className = "kcs-pill " + (f.passed ? "ok" : "bad");
+      pill.textContent = f.statusLabel || (f.passed ? "OK" : "Verify this");
+
+      row.appendChild(name);
+      row.appendChild(pill);
+
+      const desc = document.createElement("div");
+      desc.className = "kcs-desc";
+      desc.textContent = f.message;
+
+      card.appendChild(row);
+      card.appendChild(desc);
+
+      if (f.sublineParts || f.subline) {
+        card.appendChild(renderSubline(f.sublineParts, f.subline));
+      }
+
+      if (f.details && f.details.length) {
+        const list = document.createElement("div");
+        list.className = "kcs-detaillist";
+
+        for (const d of f.details) {
+          const item = document.createElement("div");
+          item.className = "kcs-detailitem";
+
+          const drow = document.createElement("div");
+          drow.className = "kcs-detailrow";
+
+          drow.appendChild(renderDetailText(d));
+
+          const dpill = document.createElement("span");
+          dpill.className = "kcs-detailpill " + (d.ok ? "ok" : "bad");
+          dpill.textContent = d.ok ? "OK" : "Verify this";
+
+          drow.appendChild(dpill);
+          item.appendChild(drow);
+
+          item.addEventListener("click", (e) => {
+            e.stopPropagation();
+            doHighlight(d.highlightIds || [], d.anchorId || null);
+          });
+
+          list.appendChild(item);
+        }
+
+        card.appendChild(list);
+      }
+
+      card.addEventListener("click", () => doHighlight(f.highlightIds || [], f.anchorId || null));
+      wrap.appendChild(card);
+    }
+  }
+
+  function ruleImagesAlt(infoContainer, productNames) {
+    const imgs = getArticleImages(infoContainer);
+    const anchorEl = infoContainer?.querySelector("knowledgeui-output-rich-text") || infoContainer;
+    const anchorId = tag(anchorEl, "images");
+
+    if (!imgs.length) {
+      return {
+        id: "images_alt",
+        name: "Images should have ALT text",
+        passed: true,
+        statusLabel: "OK",
+        message: "No image detected inside the article",
+        highlightIds: anchorId ? [anchorId] : [],
+        anchorId,
+        details: []
+      };
+    }
+
+    const details = [];
+    let anyFail = false;
+
+    imgs.forEach((img, idx) => {
+      const alt = (img.getAttribute("alt") || "").trim();
+      const altDisplay = alt.length ? alt : "(missing)";
+      const endsWithExt = altEndsWithImageExt(alt);
+      const hasProduct = alt.length > 0 && includesProductCaseSensitive(alt, productNames);
+      const ok = alt.length > 0 && hasProduct && !endsWithExt;
+
+      const imgId = tag(img, "img");
+      if (!ok) anyFail = true;
+
+      let note = "";
+      if (alt.length === 0) note = " — missing ALT";
+      else if (!hasProduct) note = " — no product name match (case-sensitive)";
+      else if (endsWithExt) note = " — ends with file extension";
+
+      details.push({
+        parts: {
+          label: `Image ${idx + 1} ALT:`,
+          value: altDisplay,
+          note: note || ""
+        },
+        text: `Image ${idx + 1} ALT: ${altDisplay}${note}`,
+        ok,
+        highlightIds: imgId ? [imgId] : [],
+        anchorId: imgId
+      });
+    });
+
+    const passed = !anyFail;
+    return {
+      id: "images_alt",
+      name: "Images should have ALT text",
+      passed,
+      statusLabel: passed ? "OK" : "Hm, not OK",
+      message: passed ? "OK: All images have valid ALT text." : "Hm, not OK: One or more images need ALT text verification.",
+      highlightIds: passed ? (anchorId ? [anchorId] : []) : details.filter(d => !d.ok).flatMap(d => d.highlightIds || []),
+      anchorId,
+      details
+    };
+  }
+
+  function ruleTitle(infoContainer, productNames) {
+    const { el, text } = getTitleText(infoContainer);
+    const anchorId = tag(el || infoContainer, "title");
+    const matches = matchedProductsCaseSensitive(text, productNames);
+    const passed = matches.length > 0;
+
+    return {
+      id: "title_includes_product",
+      name: "Title should include the product name",
+      passed,
+      statusLabel: passed ? "OK" : "Verify this",
+      message: passed
+        ? `OK: Found product name(s): ${matches.join(", ")}.`
+        : (productNames.length ? "Verify this: Add at least one allowed product name to the Title."
+                              : "Verify this: Product name list is empty; check product_names.txt."),
+      sublineParts: { label: "Title:", value: text },
+      subline: `Title: ${text}`,
+      highlightIds: anchorId ? [anchorId] : [],
+      anchorId,
+      details: []
+    };
+  }
+
+  async function runAudit() {
+    ensurePanelRoot();
+    clearHighlights();
+
+    const url = window.location.href || "";
+    if (!url.startsWith(URL_PREFIX)) {
+      setMsg("This extension only runs on Autodesk Salesforce Knowledge article URLs (Knowledge__kav).");
+      renderChecks([{
+        id: "invalid_url",
+        name: "Valid Knowledge URL required",
+        passed: false,
+        statusLabel: "Verify this",
+        message: "Open a Knowledge article record page and try again.",
+        highlightIds: [],
+        anchorId: null,
+        details: []
+      }]);
+      return;
+    }
+
+    setMsg("Scanning…");
+
+    const productNames = await loadProductNames();
+    const { container: infoContainer, anchorEl } = getInformationSectionContainer();
+    if (!infoContainer) {
+      const anchorId = tag(anchorEl || document.body, "missing-info");
+      renderChecks([{
+        id: "information_section_present",
+        name: "Information section should be present",
+        passed: false,
+        statusLabel: "Verify this",
+        message: "Verify this: Could not locate the 'Information' section on this page.",
+        highlightIds: anchorId ? [anchorId] : [],
+        anchorId,
+        details: []
+      }]);
+      setMsg("Some checks need verification.");
+      return;
+    }
+
+    const findings = [
+      ruleImagesAlt(infoContainer, productNames),
+      ruleTitle(infoContainer, productNames)
+    ];
+
+    const ok = findings.every(f => f.passed);
+    const note = PRODUCT_LOAD_NOTE ? ` (${PRODUCT_LOAD_NOTE})` : "";
+    setMsg((ok ? "All checks passed." : "Some checks need verification.") + note);
+    renderChecks(findings);
+  }
+
+  async function openAndScan() {
+    const root = ensurePanelRoot();
+    root.classList.remove("kcs-hidden");
+    await runAudit();
+  }
+
+  chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    if (msg?.type === "KCS_OPEN_AND_SCAN") {
+      openAndScan().then(() => sendResponse({ ok: true })).catch(() => sendResponse({ ok: false }));
+      return true;
+    }
+  });
+})();
