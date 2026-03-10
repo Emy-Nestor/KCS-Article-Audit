@@ -1,9 +1,12 @@
 # Allowed product names (case-sensitive). One per line.
 ACC
 Advance Steel
+AutoCAD
 Autodesk product
 BIM 360
 BIM360
+Data Exchange
+Fusion
 Inventor
 Revit
 Robot Structural Analysis
