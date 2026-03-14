@@ -35,9 +35,9 @@ Otherwise show a message in the panel and do not scan.
 
 ## Current rule order
 
-1.  Title should include the product name
-2.  Users reported that
-3.  Images should have ALT text
+1.  Users reported that
+2.  Images should have ALT text
+3.  Title should include the product name
 
 ## Section targeting
 
