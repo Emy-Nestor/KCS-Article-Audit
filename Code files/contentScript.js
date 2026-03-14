@@ -128,8 +128,24 @@
     document.documentElement.appendChild(style);
   }
 
+  function clearUsersReportedHighlights() {
+    document
+      .querySelectorAll("[data-kcs-users-reported-highlight='1']")
+      .forEach(mark => {
+        const parent = mark.parentNode;
+        if (!parent) return;
+
+        while (mark.firstChild) {
+          parent.insertBefore(mark.firstChild, mark);
+        }
+        parent.removeChild(mark);
+        parent.normalize();
+      });
+  }
+
   function clearHighlights() {
     document.querySelectorAll(`.${HIGHLIGHT_CLASS}`).forEach(el => el.classList.remove(HIGHLIGHT_CLASS));
+    clearUsersReportedHighlights();
   }
 
   function destroyPanel() {
@@ -294,7 +310,7 @@
     root.innerHTML = `
       <div class="kcs-card" role="dialog" aria-label="KCS Article Audit">
         <div class="kcs-header">
-          <div class="kcs-title">KCS Article Audit <span style="font-weight:600; opacity:0.9; font-size:12px;">v0.4.4</span></div>
+          <div class="kcs-title">KCS Article Audit <span style="font-weight:600; opacity:0.9; font-size:12px;">v0.5</span></div>
           <div class="kcs-header-actions">
             <button class="kcs-iconbtn" id="kcs-refresh" type="button" title="Refresh" aria-label="Refresh">↻</button>
             <button class="kcs-closebtn" id="kcs-close" type="button" title="Close" aria-label="Close">Close</button>
@@ -436,7 +452,13 @@
         card.appendChild(list);
       }
 
-      card.addEventListener("click", () => doHighlight(f.highlightIds || [], f.anchorId || null));
+      card.addEventListener("click", () => {
+        if (typeof f.onClick === "function") {
+          f.onClick();
+        } else {
+          doHighlight(f.highlightIds || [], f.anchorId || null);
+        }
+      });
       wrap.appendChild(card);
     }
   }
@@ -526,6 +548,201 @@
     };
   }
 
+
+  function ruleUsersReported() {
+    function getVisibleSectionContainer(titleText) {
+      const titles = Array.from(
+        document.querySelectorAll("span.test-id__section-header-title")
+      ).filter(s => (s.textContent || "").trim() === titleText);
+
+      const candidates = [];
+
+      for (const title of titles) {
+        const btn = title.closest("button");
+        const contentId = btn?.getAttribute("aria-controls");
+        const container = contentId ? document.getElementById(contentId) : null;
+        if (container) candidates.push(container);
+      }
+
+      function isVisible(el) {
+        if (!el) return false;
+        const style = window.getComputedStyle(el);
+        if (
+          style.display === "none" ||
+          style.visibility === "hidden" ||
+          style.opacity === "0"
+        ) {
+          return false;
+        }
+        return el.getClientRects().length > 0;
+      }
+
+      return candidates.find(isVisible) || candidates[0] || null;
+    }
+
+    function clearUsersReportedTextHighlight(scopeEl) {
+      if (!scopeEl) return;
+
+      const marks = scopeEl.querySelectorAll("[data-kcs-users-reported-highlight='1']");
+      marks.forEach(mark => {
+        const parent = mark.parentNode;
+        if (!parent) return;
+
+        while (mark.firstChild) {
+          parent.insertBefore(mark.firstChild, mark);
+        }
+        parent.removeChild(mark);
+        parent.normalize();
+      });
+    }
+
+    function highlightUsersReportedText(issueEl, requiredText) {
+      if (!issueEl) return false;
+
+      clearUsersReportedTextHighlight(issueEl);
+
+      const walker = document.createTreeWalker(issueEl, NodeFilter.SHOW_TEXT);
+      const textNodes = [];
+      let node;
+
+      while ((node = walker.nextNode())) {
+        if (node.nodeValue && node.nodeValue.length) {
+          textNodes.push(node);
+        }
+      }
+
+      if (!textNodes.length) return false;
+
+      const fullText = textNodes.map(n => n.nodeValue).join("");
+      const match = fullText.match(/^\s*Users reported that/);
+      if (!match) return false;
+
+      const startIndex = match[0].length - requiredText.length;
+      const endIndex = startIndex + requiredText.length;
+
+      let currentIndex = 0;
+      let startNode = null;
+      let startOffset = 0;
+      let endNode = null;
+      let endOffset = 0;
+
+      for (const textNode of textNodes) {
+        const nextIndex = currentIndex + textNode.nodeValue.length;
+
+        if (startNode === null && startIndex >= currentIndex && startIndex <= nextIndex) {
+          startNode = textNode;
+          startOffset = startIndex - currentIndex;
+        }
+
+        if (endIndex >= currentIndex && endIndex <= nextIndex) {
+          endNode = textNode;
+          endOffset = endIndex - currentIndex;
+          break;
+        }
+
+        currentIndex = nextIndex;
+      }
+
+      if (!startNode || !endNode) return false;
+
+      const range = document.createRange();
+      range.setStart(startNode, startOffset);
+      range.setEnd(endNode, endOffset);
+
+      const mark = document.createElement("mark");
+      mark.setAttribute("data-kcs-users-reported-highlight", "1");
+      mark.style.background = "rgba(190, 242, 200, 0.95)";
+      mark.style.color = "inherit";
+      mark.style.padding = "0 2px";
+      mark.style.borderRadius = "4px";
+      mark.style.boxShadow = "0 0 0 2px rgba(34, 197, 94, 0.9)";
+
+      try {
+        range.surroundContents(mark);
+        return true;
+      } catch (e) {
+        return false;
+      }
+    }
+
+    const infoContainer = getVisibleSectionContainer("Information");
+    const internalInfoContainer = getVisibleSectionContainer("Internal Information");
+
+    const issueItem = infoContainer?.querySelector(
+      'records-record-layout-item[field-label="Issue"]'
+    );
+    const issueEl =
+      issueItem?.querySelector(
+        '.test-id__field-value, lightning-formatted-text, lightning-formatted-rich-text, .slds-rich-text-editor__output, .ql-editor'
+      ) || issueItem;
+
+    const internalCommentsItem = internalInfoContainer?.querySelector(
+      'records-record-layout-item[field-label="Internal Comments"]'
+    );
+    const internalCommentsEl =
+      internalCommentsItem?.querySelector(
+        '.test-id__field-value, lightning-formatted-text, lightning-formatted-rich-text, .slds-rich-text-editor__output, .ql-editor'
+      ) || internalCommentsItem;
+
+    const required = "Users reported that";
+    const issueText = (issueEl?.textContent || "").trimStart();
+    const anchorId = tag(issueEl || issueItem || infoContainer, "issue");
+
+    const jiraLinks = Array.from(
+      internalCommentsEl?.querySelectorAll('a[href*="jira.autodesk.com"]') || []
+    );
+
+    const internalCommentsText = (internalCommentsEl?.textContent || "").trim();
+
+    const hasJiraLink =
+      jiraLinks.length > 0 ||
+      /https?:\/\/jira\.autodesk\.com\/\S+/i.test(internalCommentsText) ||
+      /jira\.autodesk\.com\/\S+/i.test(internalCommentsText);
+
+    if (!hasJiraLink) {
+      return {
+        id: "users_reported_that",
+        name: "Users reported that",
+        passed: true,
+        statusLabel: "OK",
+        message: "No Jira link detected in Internal Comments.",
+        highlightIds: anchorId ? [anchorId] : [],
+        anchorId,
+        details: [],
+        onClick: () => {
+          doHighlight(anchorId ? [anchorId] : [], anchorId);
+          clearUsersReportedTextHighlight(issueEl);
+        }
+      };
+    }
+
+    const ok = issueText.startsWith(required);
+
+    return {
+      id: "users_reported_that",
+      name: "Users reported that",
+      passed: ok,
+      statusLabel: ok ? "OK" : "Verify this",
+      message: ok
+        ? 'Issue starts with "Users reported that".'
+        : 'Issue must start with "Users reported that".',
+      highlightIds: anchorId ? [anchorId] : [],
+      anchorId,
+      details: [],
+      onClick: () => {
+        doHighlight(anchorId ? [anchorId] : [], anchorId);
+
+        if (ok) {
+          setTimeout(() => {
+            highlightUsersReportedText(issueEl, required);
+          }, 80);
+        } else {
+          clearUsersReportedTextHighlight(issueEl);
+        }
+      }
+    };
+  }
+
   async function runAudit() {
     ensurePanelRoot();
     clearHighlights();
@@ -567,8 +784,9 @@
     }
 
     const findings = [
-      ruleImagesAlt(infoContainer, productNames),
-      ruleTitle(infoContainer, productNames)
+      ruleTitle(infoContainer, productNames),
+      ruleUsersReported(),
+      ruleImagesAlt(infoContainer, productNames)
     ];
 
     const ok = findings.every(f => f.passed);
