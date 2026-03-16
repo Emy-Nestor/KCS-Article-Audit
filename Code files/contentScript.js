@@ -215,14 +215,24 @@
     }
   }
 
+  function escapeRegex(text) {
+    return text.replace(/[.*+?^${}()|[\\]\\]/g, "\\$&");
+  }
+
+  function hasWholeWordProductMatch(text, productName) {
+    if (!text || !productName) return false;
+    const pattern = new RegExp(`(^|[^A-Za-z0-9])${escapeRegex(productName)}(?=[^A-Za-z0-9]|$)`);
+    return pattern.test(text);
+  }
+
   function includesProductCaseSensitive(text, productNames) {
     if (!text) return false;
-    return productNames.some(p => text.includes(p));
+    return productNames.some(p => hasWholeWordProductMatch(text, p));
   }
 
   function matchedProductsCaseSensitive(text, productNames) {
     if (!text) return [];
-    return productNames.filter(p => text.includes(p));
+    return productNames.filter(p => hasWholeWordProductMatch(text, p));
   }
 
   function altEndsWithImageExt(alt) {
@@ -548,6 +558,59 @@
     };
   }
 
+  function getFieldValueElement(sectionContainer, fieldLabel) {
+    if (!sectionContainer) return { item: null, el: null, text: "" };
+
+    const item = sectionContainer.querySelector(
+      `records-record-layout-item[field-label="${fieldLabel}"]`
+    );
+    const el =
+      item?.querySelector(
+        '.test-id__field-value, lightning-formatted-text, lightning-formatted-rich-text, .slds-rich-text-editor__output, .ql-editor'
+      ) || item;
+
+    return {
+      item,
+      el,
+      text: (el?.textContent || "").trim()
+    };
+  }
+
+  function ruleIssueIncludesProduct(infoContainer, productNames) {
+    const { item, el, text } = getFieldValueElement(infoContainer, "Issue");
+    const anchorId = tag(el || item || infoContainer, "issue-product");
+
+    if (!text) {
+      return {
+        id: "issue_includes_product",
+        name: "Issue includes the Product Name",
+        passed: false,
+        statusLabel: "Verify this",
+        message: "Issue field not found",
+        highlightIds: anchorId ? [anchorId] : [],
+        anchorId,
+        details: []
+      };
+    }
+
+    const matches = matchedProductsCaseSensitive(text, productNames);
+    const passed = matches.length > 0;
+
+    return {
+      id: "issue_includes_product",
+      name: "Issue includes the Product Name",
+      passed,
+      statusLabel: passed ? "OK" : "Verify this",
+      message: passed
+        ? "Issue contains product name OK"
+        : (productNames.length ? "Issue does not include a product name"
+                              : "Verify this: Product name list is empty; check product_names.txt."),
+      highlightIds: anchorId ? [anchorId] : [],
+      anchorId,
+      details: []
+    };
+  }
+
 
   function ruleUsersReported() {
     function getVisibleSectionContainer(titleText) {
@@ -785,6 +848,7 @@
 
     const findings = [
       ruleTitle(infoContainer, productNames),
+      ruleIssueIncludesProduct(infoContainer, productNames),
       ruleUsersReported(),
       ruleImagesAlt(infoContainer, productNames)
     ];

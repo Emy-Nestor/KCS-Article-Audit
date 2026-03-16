@@ -2,7 +2,7 @@
 
 
 
-!\[Version](https://img.shields.io/badge/version-0.5-blue)
+!\[Version](https://img.shields.io/badge/version-0.6-blue)
 
 !\[Platform](https://img.shields.io/badge/platform-Chrome%20Extension-green)
 
@@ -50,9 +50,11 @@ The extension currently validates:
 
 1\.  \*\*Title should include the product name\*\*
 
-2\.  \*\*Users reported that\*\*
+2\.  \*\*Issue includes the Product Name\*\*
 
-3\.  \*\*Images should have ALT text\*\*
+3\.  \*\*Users reported that\*\*
+
+4\.  \*\*Images should have ALT text\*\*
 
 
 
@@ -230,7 +232,23 @@ product\_names.txt
 
 
 
-\## 2. Users reported that
+\## 2. Issue includes the Product Name
+
+Checks the **Issue** field in the **Information** section.
+
+Requirements:
+
+- Issue must contain at least one allowed product name.
+- Matching is **case-sensitive** and **whole-word**.
+- Uses the same product list as the Title rule.
+
+Failure message:
+
+Issue does not include a product name
+
+------------------------------------------------------------------------
+
+## 3. Users reported that
 
 
 
@@ -272,7 +290,7 @@ Behavior when clicking the rule:
 
 
 
-\## 3. Images should have ALT text
+\## 4. Images should have ALT text
 
 
 
