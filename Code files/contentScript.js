@@ -215,24 +215,14 @@
     }
   }
 
-  function escapeRegex(text) {
-    return text.replace(/[.*+?^${}()|[\\]\\]/g, "\\$&");
-  }
-
-  function hasWholeWordProductMatch(text, productName) {
-    if (!text || !productName) return false;
-    const pattern = new RegExp(`(^|[^A-Za-z0-9])${escapeRegex(productName)}(?=[^A-Za-z0-9]|$)`);
-    return pattern.test(text);
-  }
-
   function includesProductCaseSensitive(text, productNames) {
     if (!text) return false;
-    return productNames.some(p => hasWholeWordProductMatch(text, p));
+    return productNames.some(p => text.includes(p));
   }
 
   function matchedProductsCaseSensitive(text, productNames) {
     if (!text) return [];
-    return productNames.filter(p => hasWholeWordProductMatch(text, p));
+    return productNames.filter(p => text.includes(p));
   }
 
   function altEndsWithImageExt(alt) {
@@ -304,6 +294,44 @@
     return { el, text };
   }
 
+
+  function getVisibleSectionContainer(titleText) {
+    const titles = Array.from(document.querySelectorAll("span.test-id__section-header-title"))
+      .filter(s => (s.textContent || "").trim() === titleText);
+
+    const candidates = [];
+    for (const title of titles) {
+      const btn = title.closest("button");
+      const contentId = btn?.getAttribute("aria-controls");
+      const container = contentId ? document.getElementById(contentId) : null;
+      if (container) candidates.push(container);
+    }
+
+    function isVisible(el) {
+      if (!el) return false;
+      const style = window.getComputedStyle(el);
+      if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") return false;
+      return el.getClientRects().length > 0;
+    }
+
+    return candidates.find(isVisible) || candidates[0] || null;
+  }
+
+  function getFieldValueElement(sectionContainer, fieldLabel) {
+    if (!sectionContainer) return { item: null, el: null, text: "" };
+
+    const item = sectionContainer.querySelector(`records-record-layout-item[field-label="${fieldLabel}"]`);
+    const el = item?.querySelector(
+      '.test-id__field-value, lightning-formatted-text, lightning-formatted-rich-text, .slds-rich-text-editor__output, .ql-editor, a[href]'
+    ) || item;
+
+    return {
+      item,
+      el,
+      text: (el?.textContent || "").trim()
+    };
+  }
+
   function getArticleImages(infoContainer) {
     if (!infoContainer) return [];
     return Array.from(infoContainer.querySelectorAll("knowledgeui-output-rich-text img"));
@@ -320,7 +348,7 @@
     root.innerHTML = `
       <div class="kcs-card" role="dialog" aria-label="KCS Article Audit">
         <div class="kcs-header">
-          <div class="kcs-title">KCS Article Audit <span style="font-weight:600; opacity:0.9; font-size:12px;">v0.5</span></div>
+          <div class="kcs-title">KCS Article Audit <span style="font-weight:600; opacity:0.9; font-size:12px;">v0.6</span></div>
           <div class="kcs-header-actions">
             <button class="kcs-iconbtn" id="kcs-refresh" type="button" title="Refresh" aria-label="Refresh">↻</button>
             <button class="kcs-closebtn" id="kcs-close" type="button" title="Close" aria-label="Close">Close</button>
@@ -558,23 +586,6 @@
     };
   }
 
-  function getFieldValueElement(sectionContainer, fieldLabel) {
-    if (!sectionContainer) return { item: null, el: null, text: "" };
-
-    const item = sectionContainer.querySelector(
-      `records-record-layout-item[field-label="${fieldLabel}"]`
-    );
-    const el =
-      item?.querySelector(
-        '.test-id__field-value, lightning-formatted-text, lightning-formatted-rich-text, .slds-rich-text-editor__output, .ql-editor'
-      ) || item;
-
-    return {
-      item,
-      el,
-      text: (el?.textContent || "").trim()
-    };
-  }
 
   function ruleIssueIncludesProduct(infoContainer, productNames) {
     const { item, el, text } = getFieldValueElement(infoContainer, "Issue");
@@ -611,38 +622,76 @@
     };
   }
 
+  function ruleExternalPublicationStatus() {
+    const internalInfoContainer = getVisibleSectionContainer("Internal Information");
+    const validation = getFieldValueElement(internalInfoContainer, "Validation Status");
+    const publicUrl = getFieldValueElement(internalInfoContainer, "Public URL");
 
-  function ruleUsersReported() {
-    function getVisibleSectionContainer(titleText) {
-      const titles = Array.from(
-        document.querySelectorAll("span.test-id__section-header-title")
-      ).filter(s => (s.textContent || "").trim() === titleText);
+    const validationText = validation.text;
+    const isPublishedExternally = publicUrl.text.length > 0;
+    const validationAnchorId = tag(validation.el || validation.item || internalInfoContainer || document.body, "validation-status");
+    const publicUrlAnchorId = tag(publicUrl.el || publicUrl.item || internalInfoContainer || document.body, "public-url");
 
-      const candidates = [];
-
-      for (const title of titles) {
-        const btn = title.closest("button");
-        const contentId = btn?.getAttribute("aria-controls");
-        const container = contentId ? document.getElementById(contentId) : null;
-        if (container) candidates.push(container);
-      }
-
-      function isVisible(el) {
-        if (!el) return false;
-        const style = window.getComputedStyle(el);
-        if (
-          style.display === "none" ||
-          style.visibility === "hidden" ||
-          style.opacity === "0"
-        ) {
-          return false;
-        }
-        return el.getClientRects().length > 0;
-      }
-
-      return candidates.find(isVisible) || candidates[0] || null;
+    if (!validationText) {
+      return {
+        id: "external_publication_status",
+        name: "External Publication status",
+        passed: false,
+        statusLabel: "Verify this",
+        message: "Validation Status not found",
+        highlightIds: validationAnchorId ? [validationAnchorId] : [],
+        anchorId: validationAnchorId,
+        details: []
+      };
     }
 
+    if (validationText === "Not Validated") {
+      const passed = !isPublishedExternally;
+      return {
+        id: "external_publication_status",
+        name: "External Publication status",
+        passed,
+        statusLabel: passed ? "OK" : "Verify this",
+        message: passed
+          ? "Non-validated article, not published externally OK"
+          : "Check the Validation status! Non-validated article is published externally",
+        highlightIds: passed
+          ? (validationAnchorId ? [validationAnchorId] : [])
+          : [validationAnchorId, publicUrlAnchorId].filter(Boolean),
+        anchorId: passed ? validationAnchorId : (publicUrlAnchorId || validationAnchorId),
+        details: []
+      };
+    }
+
+    if (validationText === "Validated") {
+      const passed = isPublishedExternally;
+      return {
+        id: "external_publication_status",
+        name: "External Publication status",
+        passed,
+        statusLabel: passed ? "OK" : "Verify this",
+        message: passed
+          ? "Published externally OK"
+          : "Check why the article is not published externally",
+        highlightIds: [validationAnchorId, publicUrlAnchorId].filter(Boolean),
+        anchorId: publicUrlAnchorId || validationAnchorId,
+        details: []
+      };
+    }
+
+    return {
+      id: "external_publication_status",
+      name: "External Publication status",
+      passed: false,
+      statusLabel: "Verify this",
+      message: `Unexpected Validation Status: ${validationText}`,
+      highlightIds: validationAnchorId ? [validationAnchorId] : [],
+      anchorId: validationAnchorId,
+      details: []
+    };
+  }
+
+  function ruleUsersReported() {
     function clearUsersReportedTextHighlight(scopeEl) {
       if (!scopeEl) return;
 
@@ -850,7 +899,8 @@
       ruleTitle(infoContainer, productNames),
       ruleIssueIncludesProduct(infoContainer, productNames),
       ruleUsersReported(),
-      ruleImagesAlt(infoContainer, productNames)
+      ruleImagesAlt(infoContainer, productNames),
+      ruleExternalPublicationStatus()
     ];
 
     const ok = findings.every(f => f.passed);
