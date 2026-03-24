@@ -1,5 +1,4 @@
 # Allowed product names (case-sensitive). One per line.
-ACC
 Advance Steel
 AutoCAD
 Autodesk BIM Collaborate
@@ -7,6 +6,11 @@ Autodesk Drive
 Autodesk Flow
 Autodesk Flow Studio
 Autodesk Forma
+Forma Build
+Forma Data Management
+Forma Site Design
+Forma Takeoff
+Forma Design Collaboration
 Autodesk Fusion
 Autodesk Nastran
 Autodesk product
