@@ -1,4 +1,4 @@
-console.log("KCS background starting (v0.5)");
+console.log("KCS background starting (v0.7.2)");
 
 chrome.action.onClicked.addListener(async (tab) => {
   try {

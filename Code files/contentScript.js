@@ -128,24 +128,41 @@
     document.documentElement.appendChild(style);
   }
 
-  function clearUsersReportedHighlights() {
-    document
-      .querySelectorAll("[data-kcs-users-reported-highlight='1']")
-      .forEach(mark => {
-        const parent = mark.parentNode;
-        if (!parent) return;
+  function unwrapMark(mark) {
+    const parent = mark?.parentNode;
+    if (!parent) return;
 
-        while (mark.firstChild) {
-          parent.insertBefore(mark.firstChild, mark);
-        }
-        parent.removeChild(mark);
-        parent.normalize();
-      });
+    while (mark.firstChild) {
+      parent.insertBefore(mark.firstChild, mark);
+    }
+    parent.removeChild(mark);
+    parent.normalize();
+  }
+
+  function clearInlineTextHighlights(scopeEl = document) {
+    scopeEl
+      .querySelectorAll("[data-kcs-inline-highlight='1']")
+      .forEach(unwrapMark);
+  }
+
+  function clearUsersReportedTextHighlight(scopeEl) {
+    clearInlineTextHighlights(scopeEl || document);
+  }
+
+  function createSharedInlineHighlightMark() {
+    const mark = document.createElement("mark");
+    mark.setAttribute("data-kcs-inline-highlight", "1");
+    mark.style.background = "rgba(190, 242, 200, 0.95)";
+    mark.style.color = "inherit";
+    mark.style.padding = "0 2px";
+    mark.style.borderRadius = "4px";
+    mark.style.boxShadow = "0 0 0 2px rgba(34, 197, 94, 0.9)";
+    return mark;
   }
 
   function clearHighlights() {
     document.querySelectorAll(`.${HIGHLIGHT_CLASS}`).forEach(el => el.classList.remove(HIGHLIGHT_CLASS));
-    clearUsersReportedHighlights();
+    clearInlineTextHighlights();
   }
 
   function destroyPanel() {
@@ -348,7 +365,7 @@
     root.innerHTML = `
       <div class="kcs-card" role="dialog" aria-label="KCS Article Audit">
         <div class="kcs-header">
-          <div class="kcs-title">KCS Article Audit <span style="font-weight:600; opacity:0.9; font-size:12px;">v0.6</span></div>
+          <div class="kcs-title">KCS Article Audit <span style="font-weight:600; opacity:0.9; font-size:12px;">v0.7.2</span></div>
           <div class="kcs-header-actions">
             <button class="kcs-iconbtn" id="kcs-refresh" type="button" title="Refresh" aria-label="Refresh">↻</button>
             <button class="kcs-closebtn" id="kcs-close" type="button" title="Close" aria-label="Close">Close</button>
@@ -501,6 +518,78 @@
     }
   }
 
+  function highlightFirstMatchedProduct(scopeEl, productNames) {
+    if (!scopeEl || !Array.isArray(productNames) || !productNames.length) return false;
+
+    clearInlineTextHighlights(scopeEl);
+
+    const walker = document.createTreeWalker(scopeEl, NodeFilter.SHOW_TEXT);
+    const textNodes = [];
+    let node;
+
+    while ((node = walker.nextNode())) {
+      if (node.nodeValue && node.nodeValue.length) {
+        textNodes.push(node);
+      }
+    }
+
+    if (!textNodes.length) return false;
+
+    const fullText = textNodes.map(n => n.nodeValue).join("");
+    let bestMatch = null;
+
+    for (const product of productNames) {
+      const index = fullText.indexOf(product);
+      if (index === -1) continue;
+      if (!bestMatch || index < bestMatch.index || (index === bestMatch.index && product.length > bestMatch.product.length)) {
+        bestMatch = { product, index };
+      }
+    }
+
+    if (!bestMatch) return false;
+
+    const startIndex = bestMatch.index;
+    const endIndex = startIndex + bestMatch.product.length;
+
+    let currentIndex = 0;
+    let startNode = null;
+    let startOffset = 0;
+    let endNode = null;
+    let endOffset = 0;
+
+    for (const textNode of textNodes) {
+      const nextIndex = currentIndex + textNode.nodeValue.length;
+
+      if (startNode === null && startIndex >= currentIndex && startIndex <= nextIndex) {
+        startNode = textNode;
+        startOffset = startIndex - currentIndex;
+      }
+
+      if (endIndex >= currentIndex && endIndex <= nextIndex) {
+        endNode = textNode;
+        endOffset = endIndex - currentIndex;
+        break;
+      }
+
+      currentIndex = nextIndex;
+    }
+
+    if (!startNode || !endNode) return false;
+
+    const range = document.createRange();
+    range.setStart(startNode, startOffset);
+    range.setEnd(endNode, endOffset);
+
+    const mark = createSharedInlineHighlightMark();
+
+    try {
+      range.surroundContents(mark);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
   function ruleImagesAlt(infoContainer, productNames) {
     const imgs = getArticleImages(infoContainer);
     const anchorEl = infoContainer?.querySelector("knowledgeui-output-rich-text") || infoContainer;
@@ -578,11 +667,15 @@
         ? `OK: Found product name(s): ${matches.join(", ")}.`
         : (productNames.length ? "Verify this: Add at least one allowed product name to the Title."
                               : "Verify this: Product name list is empty; check product_names.txt."),
-      sublineParts: { label: "Title:", value: text },
-      subline: `Title: ${text}`,
       highlightIds: anchorId ? [anchorId] : [],
       anchorId,
-      details: []
+      details: [],
+      onClick: () => {
+        doHighlight(anchorId ? [anchorId] : [], anchorId);
+        if (passed) {
+          setTimeout(() => highlightFirstMatchedProduct(el, matches), 80);
+        }
+      }
     };
   }
 
@@ -618,7 +711,13 @@
                               : "Verify this: Product name list is empty; check product_names.txt."),
       highlightIds: anchorId ? [anchorId] : [],
       anchorId,
-      details: []
+      details: [],
+      onClick: () => {
+        doHighlight(anchorId ? [anchorId] : [], anchorId);
+        if (passed) {
+          setTimeout(() => highlightFirstMatchedProduct(el, matches), 80);
+        }
+      }
     };
   }
 
@@ -692,26 +791,10 @@
   }
 
   function ruleUsersReported() {
-    function clearUsersReportedTextHighlight(scopeEl) {
-      if (!scopeEl) return;
-
-      const marks = scopeEl.querySelectorAll("[data-kcs-users-reported-highlight='1']");
-      marks.forEach(mark => {
-        const parent = mark.parentNode;
-        if (!parent) return;
-
-        while (mark.firstChild) {
-          parent.insertBefore(mark.firstChild, mark);
-        }
-        parent.removeChild(mark);
-        parent.normalize();
-      });
-    }
-
     function highlightUsersReportedText(issueEl, requiredText) {
       if (!issueEl) return false;
 
-      clearUsersReportedTextHighlight(issueEl);
+      clearInlineTextHighlights(issueEl);
 
       const walker = document.createTreeWalker(issueEl, NodeFilter.SHOW_TEXT);
       const textNodes = [];
@@ -761,13 +844,7 @@
       range.setStart(startNode, startOffset);
       range.setEnd(endNode, endOffset);
 
-      const mark = document.createElement("mark");
-      mark.setAttribute("data-kcs-users-reported-highlight", "1");
-      mark.style.background = "rgba(190, 242, 200, 0.95)";
-      mark.style.color = "inherit";
-      mark.style.padding = "0 2px";
-      mark.style.borderRadius = "4px";
-      mark.style.boxShadow = "0 0 0 2px rgba(34, 197, 94, 0.9)";
+      const mark = createSharedInlineHighlightMark();
 
       try {
         range.surroundContents(mark);
