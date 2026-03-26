@@ -23,12 +23,16 @@
         background: rgba(255, 176, 32, 0.12) !important;
         border-radius: 6px !important;
       }
+      .kcs-audit-highlight-warning {
+        outline-color: #e0b300 !important;
+        background: rgba(255, 235, 59, 0.18) !important;
+      }
       #${PANEL_ID} {
         position: fixed;
         top: 16px;
         right: 16px;
         width: 468px;
-        max-height: calc(100vh - 32px);
+        max-height: 80vh;
         z-index: 2147483647;
         font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
       }
@@ -74,8 +78,9 @@
       }
       #${PANEL_ID} .kcs-body {
         padding: 12px 14px;
-        overflow: auto;
-        max-height: calc(100vh - 98px);
+        overflow-y: auto;
+        overflow-x: hidden;
+        max-height: calc(80vh - 66px);
       }
       #${PANEL_ID} .kcs-msg {
         font-size: 14px;
@@ -149,19 +154,19 @@
     clearInlineTextHighlights(scopeEl || document);
   }
 
-  function createSharedInlineHighlightMark() {
+  function createSharedInlineHighlightMark(mode = "success") {
     const mark = document.createElement("mark");
     mark.setAttribute("data-kcs-inline-highlight", "1");
-    mark.style.background = "rgba(190, 242, 200, 0.95)";
+    mark.style.background = mode === "warning" ? "rgba(255, 245, 157, 0.95)" : "rgba(190, 242, 200, 0.95)";
     mark.style.color = "inherit";
     mark.style.padding = "0 2px";
     mark.style.borderRadius = "4px";
-    mark.style.boxShadow = "0 0 0 2px rgba(34, 197, 94, 0.9)";
+    mark.style.boxShadow = mode === "warning" ? "0 0 0 2px rgba(224, 179, 0, 0.95)" : "0 0 0 2px rgba(34, 197, 94, 0.9)";
     return mark;
   }
 
   function clearHighlights() {
-    document.querySelectorAll(`.${HIGHLIGHT_CLASS}`).forEach(el => el.classList.remove(HIGHLIGHT_CLASS));
+    document.querySelectorAll(`.${HIGHLIGHT_CLASS}`).forEach(el => { el.classList.remove(HIGHLIGHT_CLASS); el.classList.remove("kcs-audit-highlight-warning"); });
     clearInlineTextHighlights();
   }
 
@@ -185,7 +190,7 @@
     return id;
   }
 
-  function doHighlight(ids, anchorId) {
+  function doHighlight(ids, anchorId, options = {}) {
     ensureStyle();
     clearHighlights();
 
@@ -196,7 +201,10 @@
     const targets = elements.length ? elements : (anchorId ? [document.querySelector(`[${AUDIT_ATTR}="${CSS.escape(anchorId)}"]`)].filter(Boolean) : []);
 
     if (targets.length) {
-      targets.forEach(el => el.classList.add(HIGHLIGHT_CLASS));
+      targets.forEach(el => {
+        el.classList.add(HIGHLIGHT_CLASS);
+        if (options.warning) el.classList.add("kcs-audit-highlight-warning");
+      });
       try { targets[0].scrollIntoView({ behavior: "smooth", block: "center" }); }
       catch { targets[0].scrollIntoView(); }
     }
@@ -365,7 +373,7 @@
     root.innerHTML = `
       <div class="kcs-card" role="dialog" aria-label="KCS Article Audit">
         <div class="kcs-header">
-          <div class="kcs-title">KCS Article Audit <span style="font-weight:600; opacity:0.9; font-size:12px;">v0.7.2</span></div>
+          <div class="kcs-title">KCS Article Audit <span style="font-weight:600; opacity:0.9; font-size:12px;">v0.8.0</span></div>
           <div class="kcs-header-actions">
             <button class="kcs-iconbtn" id="kcs-refresh" type="button" title="Refresh" aria-label="Refresh">↻</button>
             <button class="kcs-closebtn" id="kcs-close" type="button" title="Close" aria-label="Close">Close</button>
@@ -373,6 +381,7 @@
         </div>
         <div class="kcs-body">
           <div class="kcs-msg" id="kcs-msg">Ready.</div>
+          <div id="kcs-summary" style="margin-bottom:12px;"></div>
           <div class="kcs-checks" id="kcs-checks"></div>
         </div>
       </div>
@@ -389,6 +398,30 @@
     const root = document.getElementById(PANEL_ID);
     const el = root?.querySelector("#kcs-msg");
     if (el) el.textContent = text;
+  }
+
+  function setSummary(stats) {
+    const root = document.getElementById(PANEL_ID);
+    const el = root?.querySelector("#kcs-summary");
+    if (!el) return;
+
+    if (!stats || typeof stats !== "object") {
+      el.innerHTML = "";
+      return;
+    }
+
+    const passed = Number(stats.passed || 0);
+    const warnings = Number(stats.warnings || 0);
+    el.innerHTML = `
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <div style="display:inline-flex; align-items:center; gap:6px; padding:6px 10px; border-radius:999px; background:#e8f5e9; color:#1b5e20; font-weight:700;">
+          <span>${passed}</span><span>Passed</span>
+        </div>
+        <div style="display:inline-flex; align-items:center; gap:6px; padding:6px 10px; border-radius:999px; background:#fff8e1; color:#8a5a00; font-weight:700;">
+          <span>${warnings}</span><span>Warnings</span>
+        </div>
+      </div>
+    `;
   }
 
   function renderSubline(sublineParts, fallbackText) {
@@ -498,7 +531,11 @@
 
           item.addEventListener("click", (e) => {
             e.stopPropagation();
-            doHighlight(d.highlightIds || [], d.anchorId || null);
+            if (typeof d.onClick === "function") {
+              d.onClick();
+            } else {
+              doHighlight(d.highlightIds || [], d.anchorId || null);
+            }
           });
 
           list.appendChild(item);
@@ -588,6 +625,62 @@
     } catch (e) {
       return false;
     }
+  }
+
+
+  function highlightExactTermsInElement(rootEl, terms, mode = "success") {
+    if (!rootEl || !Array.isArray(terms) || !terms.length) return false;
+
+    clearInlineTextHighlights(rootEl);
+
+    const escapedTerms = terms
+      .filter(Boolean)
+      .sort((a, b) => b.length - a.length)
+      .map(t => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    if (!escapedTerms.length) return false;
+    const regex = new RegExp(escapedTerms.join("|"), "g");
+
+    const walker = document.createTreeWalker(rootEl, NodeFilter.SHOW_TEXT);
+    const textNodes = [];
+    let node;
+    while ((node = walker.nextNode())) {
+      if (!node.nodeValue || !node.nodeValue.trim()) continue;
+      if (node.parentElement && ["SCRIPT", "STYLE", "MARK"].includes(node.parentElement.tagName)) continue;
+      textNodes.push(node);
+    }
+
+    let changed = false;
+    for (const textNode of textNodes) {
+      const text = textNode.nodeValue;
+      regex.lastIndex = 0;
+      let hasMatch = regex.test(text);
+      regex.lastIndex = 0;
+      if (!hasMatch) continue;
+
+      const frag = document.createDocumentFragment();
+      let lastIndex = 0;
+      let match;
+      while ((match = regex.exec(text)) !== null) {
+        const start = match.index;
+        const end = start + match[0].length;
+        if (start > lastIndex) frag.appendChild(document.createTextNode(text.slice(lastIndex, start)));
+        const mark = createSharedInlineHighlightMark(mode);
+        mark.textContent = match[0];
+        frag.appendChild(mark);
+        lastIndex = end;
+        changed = true;
+      }
+      if (lastIndex < text.length) frag.appendChild(document.createTextNode(text.slice(lastIndex)));
+      textNode.parentNode.replaceChild(frag, textNode);
+    }
+    return changed;
+  }
+  function getVisibleH3sWithin(rootEl) {
+    if (!rootEl) return [];
+    return Array.from(rootEl.querySelectorAll('h3')).filter(el => {
+      const style = window.getComputedStyle(el);
+      return style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0' && el.getClientRects().length > 0;
+    });
   }
 
   function ruleImagesAlt(infoContainer, productNames) {
@@ -932,6 +1025,81 @@
     };
   }
 
+
+  function ruleAccFormaRebranding(infoContainer) {
+    const terms = ["ACC", "Autodesk Construction Cloud", "ACC Docs"];
+    const text = (infoContainer?.textContent || "");
+    const matches = terms.filter(term => text.includes(term));
+    const anchorId = tag(infoContainer, "acc-forma");
+    const detailIds = [];
+
+    const details = matches.map(term => {
+      const sections = Array.from(infoContainer.querySelectorAll('knowledgeui-output-rich-text, .test-id__field-value, lightning-formatted-text, lightning-formatted-rich-text, .slds-rich-text-editor__output, .ql-editor'))
+        .filter(el => (el.textContent || '').includes(term));
+      const ids = sections.map((el, idx) => tag(el, `acc-forma-${idx}`)).filter(Boolean);
+      detailIds.push(...ids);
+      return {
+        text: term,
+        ok: false,
+        highlightIds: ids.length ? ids : (anchorId ? [anchorId] : []),
+        anchorId: ids[0] || anchorId,
+        onClick: () => {
+          const targetIds = ids.length ? ids : (anchorId ? [anchorId] : []);
+          const firstId = ids[0] || anchorId;
+          doHighlight(targetIds, firstId);
+          if (ids.length) {
+            setTimeout(() => {
+              ids.forEach(id => {
+                const el = document.querySelector(`[${AUDIT_ATTR}="${CSS.escape(id)}"]`);
+                if (el) highlightExactTermsInElement(el, [term], 'warning');
+              });
+            }, 80);
+          }
+        }
+      };
+    });
+
+    const passed = matches.length === 0;
+    return {
+      id: 'acc_forma_rebranding',
+      name: 'Check for ACC - Forma rebranding',
+      passed,
+      statusLabel: passed ? 'OK' : 'Verify this',
+      message: passed ? 'No ACC / Autodesk Construction Cloud / ACC Docs match found.' : 'Double check for Forma rebranding',
+      highlightIds: passed ? [] : (detailIds.length ? [...new Set(detailIds)] : (anchorId ? [anchorId] : [])),
+      anchorId: passed ? null : (detailIds[0] || anchorId),
+      details,
+      onClick: () => {
+        const ids = passed ? [] : (detailIds.length ? [...new Set(detailIds)] : (anchorId ? [anchorId] : []));
+        doHighlight(ids, passed ? null : (detailIds[0] || anchorId));
+        if (!passed) setTimeout(() => highlightExactTermsInElement(infoContainer, matches, 'warning'), 80);
+      }
+    };
+  }
+
+  function ruleNoH3InArticleBody(infoContainer) {
+    const h3s = getVisibleH3sWithin(infoContainer);
+    const details = h3s.map((el, idx) => {
+      const id = tag(el, `info-h3-${idx}`);
+      return { text: (el.textContent || '').trim() || 'H3', ok: false, highlightIds: id ? [id] : [], anchorId: id };
+    });
+    const passed = h3s.length === 0;
+    return {
+      id: 'no_h3_article_body',
+      name: 'Header H3 not to be used inside the article body',
+      passed,
+      statusLabel: passed ? 'OK' : 'Verify this',
+      message: passed ? 'No H3 found inside the article body.' : 'H3 found inside the article body. Use another heading level.',
+      highlightIds: passed ? [] : details.flatMap(d => d.highlightIds || []),
+      anchorId: passed ? null : (details[0]?.anchorId || null),
+      details,
+      onClick: () => {
+        if (passed) { clearHighlights(); return; }
+        doHighlight(details.flatMap(d => d.highlightIds || []), details[0]?.anchorId || null);
+      }
+    };
+  }
+
   async function runAudit() {
     ensurePanelRoot();
     clearHighlights();
@@ -952,6 +1120,7 @@
       return;
     }
 
+    setSummary("");
     setMsg("Scanning…");
 
     const productNames = await loadProductNames();
@@ -968,6 +1137,7 @@
         anchorId,
         details: []
       }]);
+      setSummary({ passed: 0, warnings: 1 });
       setMsg("Some checks need verification.");
       return;
     }
@@ -977,9 +1147,13 @@
       ruleIssueIncludesProduct(infoContainer, productNames),
       ruleUsersReported(),
       ruleImagesAlt(infoContainer, productNames),
-      ruleExternalPublicationStatus()
+      ruleAccFormaRebranding(infoContainer),
+      ruleExternalPublicationStatus(),
+      ruleNoH3InArticleBody(infoContainer)
     ];
 
+    const passedCount = findings.filter(f => f.passed).length;
+    setSummary({ passed: passedCount, warnings: findings.length - passedCount });
     const ok = findings.every(f => f.passed);
     const note = PRODUCT_LOAD_NOTE ? ` (${PRODUCT_LOAD_NOTE})` : "";
     setMsg((ok ? "All checks passed." : "Some checks need verification.") + note);
