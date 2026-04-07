@@ -11,6 +11,8 @@
 
   let PRODUCT_NAMES = null;
   let PRODUCT_LOAD_NOTE = "";
+  let LAST_FINDINGS = [];
+  let FILTER_MODE = "all";
 
   function ensureStyle() {
     if (document.getElementById(STYLE_ID)) return;
@@ -373,7 +375,7 @@
     root.innerHTML = `
       <div class="kcs-card" role="dialog" aria-label="KCS Article Audit">
         <div class="kcs-header">
-          <div class="kcs-title">KCS Article Audit <span style="font-weight:600; opacity:0.9; font-size:12px;">v0.8.0</span></div>
+          <div class="kcs-title">KCS Article Audit <span style="font-weight:600; opacity:0.9; font-size:12px;">v0.9.0</span></div>
           <div class="kcs-header-actions">
             <button class="kcs-iconbtn" id="kcs-refresh" type="button" title="Refresh" aria-label="Refresh">↻</button>
             <button class="kcs-closebtn" id="kcs-close" type="button" title="Close" aria-label="Close">Close</button>
@@ -412,16 +414,45 @@
 
     const passed = Number(stats.passed || 0);
     const warnings = Number(stats.warnings || 0);
+    const passedActive = FILTER_MODE === "passed" && passed > 0;
+    const warningsActive = FILTER_MODE === "warnings" && warnings > 0;
+    const passedTitle = passed > 0
+      ? (passedActive ? "Show all rules" : "Show only passed rules")
+      : "No passed rules to filter";
+    const warningsTitle = warnings > 0
+      ? (warningsActive ? "Show all rules" : "Show only warnings")
+      : "No warnings to filter";
+
     el.innerHTML = `
-      <div style="display:flex; gap:8px; flex-wrap:wrap;">
-        <div style="display:inline-flex; align-items:center; gap:6px; padding:6px 10px; border-radius:999px; background:#e8f5e9; color:#1b5e20; font-weight:700;">
+      <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+        <button id="kcs-passed-toggle" type="button" title="${passedTitle}" aria-pressed="${passedActive ? 'true' : 'false'}" style="display:inline-flex; align-items:center; gap:6px; padding:6px 10px; border-radius:999px; background:${passedActive ? '#c8e6c9' : '#e8f5e9'}; color:#1b5e20; font-weight:700; border:1px solid ${passedActive ? '#6fb276' : '#b7d8bc'}; cursor:${passed > 0 ? 'pointer' : 'default'};">
           <span>${passed}</span><span>Passed</span>
-        </div>
-        <div style="display:inline-flex; align-items:center; gap:6px; padding:6px 10px; border-radius:999px; background:#fff8e1; color:#8a5a00; font-weight:700;">
+        </button>
+        <button id="kcs-warnings-toggle" type="button" title="${warningsTitle}" aria-pressed="${warningsActive ? 'true' : 'false'}" style="display:inline-flex; align-items:center; gap:6px; padding:6px 10px; border-radius:999px; background:${warningsActive ? '#ffe0b2' : '#fff8e1'}; color:#8a5a00; font-weight:700; border:1px solid ${warningsActive ? '#e0a84f' : '#f0d48a'}; cursor:${warnings > 0 ? 'pointer' : 'default'};">
           <span>${warnings}</span><span>Warnings</span>
-        </div>
+        </button>
       </div>
     `;
+
+    const passedBtn = el.querySelector('#kcs-passed-toggle');
+    if (passedBtn) {
+      passedBtn.addEventListener('click', () => {
+        if (passed <= 0) return;
+        FILTER_MODE = FILTER_MODE === "passed" ? "all" : "passed";
+        setSummary(stats);
+        renderChecks(LAST_FINDINGS);
+      });
+    }
+
+    const warningsBtn = el.querySelector('#kcs-warnings-toggle');
+    if (warningsBtn) {
+      warningsBtn.addEventListener('click', () => {
+        if (warnings <= 0) return;
+        FILTER_MODE = FILTER_MODE === "warnings" ? "all" : "warnings";
+        setSummary(stats);
+        renderChecks(LAST_FINDINGS);
+      });
+    }
   }
 
   function renderSubline(sublineParts, fallbackText) {
@@ -480,7 +511,12 @@
     const wrap = root.querySelector("#kcs-checks");
     wrap.innerHTML = "";
 
-    for (const f of findings) {
+    LAST_FINDINGS = Array.isArray(findings) ? findings.slice() : [];
+    const visibleFindings = FILTER_MODE === "warnings"
+      ? LAST_FINDINGS.filter(f => !f.passed)
+      : (FILTER_MODE === "passed" ? LAST_FINDINGS.filter(f => f.passed) : LAST_FINDINGS);
+
+    for (const f of visibleFindings) {
       const card = document.createElement("div");
       card.className = "kcs-check";
 
@@ -675,6 +711,68 @@
     }
     return changed;
   }
+
+  function highlightExactPhraseInElement(rootEl, phrase, mode = "success") {
+    if (!rootEl || !phrase) return false;
+
+    clearInlineTextHighlights(rootEl);
+
+    const walker = document.createTreeWalker(rootEl, NodeFilter.SHOW_TEXT);
+    const textNodes = [];
+    let node;
+
+    while ((node = walker.nextNode())) {
+      if (!node.nodeValue || !node.nodeValue.length) continue;
+      if (node.parentElement && ["SCRIPT", "STYLE", "MARK"].includes(node.parentElement.tagName)) continue;
+      textNodes.push(node);
+    }
+
+    if (!textNodes.length) return false;
+
+    const fullText = textNodes.map(n => n.nodeValue).join("");
+    const startIndex = fullText.indexOf(phrase);
+    if (startIndex === -1) return false;
+
+    const endIndex = startIndex + phrase.length;
+    let currentIndex = 0;
+    let startNode = null;
+    let startOffset = 0;
+    let endNode = null;
+    let endOffset = 0;
+
+    for (const textNode of textNodes) {
+      const nextIndex = currentIndex + textNode.nodeValue.length;
+
+      if (startNode === null && startIndex >= currentIndex && startIndex <= nextIndex) {
+        startNode = textNode;
+        startOffset = startIndex - currentIndex;
+      }
+
+      if (endIndex >= currentIndex && endIndex <= nextIndex) {
+        endNode = textNode;
+        endOffset = endIndex - currentIndex;
+        break;
+      }
+
+      currentIndex = nextIndex;
+    }
+
+    if (!startNode || !endNode) return false;
+
+    const range = document.createRange();
+    range.setStart(startNode, startOffset);
+    range.setEnd(endNode, endOffset);
+
+    const mark = createSharedInlineHighlightMark(mode);
+
+    try {
+      range.surroundContents(mark);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
   function getVisibleH3sWithin(rootEl) {
     if (!rootEl) return [];
     return Array.from(rootEl.querySelectorAll('h3')).filter(el => {
@@ -1026,6 +1124,86 @@
   }
 
 
+
+  function ruleLinksOpenInNewTab(infoContainer) {
+    const internalInfoContainer = getVisibleSectionContainer("Internal Information");
+    const EXCLUDED_FIELD_LABELS = new Set(['Public URL', 'Edit with Acrolinx (Lightning)']);
+    const sections = [
+      { label: "Information", container: infoContainer },
+      { label: "Internal Information", container: internalInfoContainer }
+    ].filter(section => section.container);
+
+    const details = [];
+
+    sections.forEach(section => {
+      const sectionSlug = section.label.toLowerCase().replace(/\s+/g, '-');
+      const links = Array.from(section.container.querySelectorAll('a[href]'));
+      links.forEach((link, idx) => {
+        const fieldItem = link.closest('records-record-layout-item[field-label]');
+        const fieldLabel = (fieldItem?.getAttribute('field-label') || '').trim();
+        if (EXCLUDED_FIELD_LABELS.has(fieldLabel)) return;
+
+        const target = (link.getAttribute('target') || '').trim();
+        const ok = target === '_blank';
+        const id = tag(link, `link-target-${sectionSlug}-${idx}`);
+        const linkText = (link.textContent || '').trim() || '(link without text)';
+        details.push({
+          text: linkText,
+          ok,
+          highlightIds: id ? [id] : [],
+          anchorId: id
+        });
+      });
+    });
+
+    const failingDetails = details.filter(d => !d.ok);
+    const passed = failingDetails.length === 0;
+    const highlightIds = passed ? [] : failingDetails.flatMap(d => d.highlightIds || []);
+
+    return {
+      id: 'links_open_in_new_tab',
+      name: 'All links should open in a new tab',
+      passed,
+      statusLabel: passed ? 'OK' : 'Verify this',
+      message: passed
+        ? 'All checked links in Information and Internal Information open in a new tab.'
+        : 'Do you really want to let the link open in the same window? It is annoying',
+      highlightIds,
+      anchorId: passed ? null : (failingDetails[0]?.anchorId || null),
+      details,
+      onClick: () => {
+        if (passed) { clearHighlights(); return; }
+        doHighlight(highlightIds, failingDetails[0]?.anchorId || null);
+      }
+    };
+  }
+
+  function ruleEnvironmentObsoleteLifecycleNote(infoContainer) {
+    const OBSOLETE_NOTE = "This article applies to the operating systems listed. If your operating system is not shown, it may be because it is not supported or because support information is not yet available. For details on operating systems no longer supported by the vendor, see Product Support Lifecycle.";
+    const { item, el, text } = getFieldValueElement(infoContainer, 'Environment');
+    const anchorId = tag(el || item || infoContainer, 'environment-obsolete-note');
+    const passed = !text.includes(OBSOLETE_NOTE);
+
+    return {
+      id: 'environment_obsolete_lifecycle_note',
+      name: 'Environment - No obsolete note about Product Support Lifecycle',
+      passed,
+      statusLabel: passed ? 'OK' : 'Verify this',
+      message: passed
+        ? 'Obsolete Product Support Lifecycle note not found in Environment.'
+        : 'This note is obsolete and it should be removed',
+      highlightIds: anchorId ? [anchorId] : [],
+      anchorId,
+      details: [],
+      onClick: () => {
+        doHighlight(anchorId ? [anchorId] : [], anchorId, { warning: !passed });
+        if (!passed) {
+          setTimeout(() => highlightExactPhraseInElement(el || item, OBSOLETE_NOTE, 'warning'), 80);
+        }
+      }
+    };
+  }
+
   function ruleAccFormaRebranding(infoContainer) {
     const terms = ["ACC", "Autodesk Construction Cloud", "ACC Docs"];
     const text = (infoContainer?.textContent || "");
@@ -1142,14 +1320,17 @@
       return;
     }
 
+    FILTER_MODE = "all";
     const findings = [
       ruleTitle(infoContainer, productNames),
       ruleIssueIncludesProduct(infoContainer, productNames),
       ruleUsersReported(),
       ruleImagesAlt(infoContainer, productNames),
+      ruleEnvironmentObsoleteLifecycleNote(infoContainer),
       ruleAccFormaRebranding(infoContainer),
       ruleExternalPublicationStatus(),
-      ruleNoH3InArticleBody(infoContainer)
+      ruleNoH3InArticleBody(infoContainer),
+      ruleLinksOpenInNewTab(infoContainer)
     ];
 
     const passedCount = findings.filter(f => f.passed).length;
